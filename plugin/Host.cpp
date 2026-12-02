@@ -39,7 +39,8 @@ Host::Host(std::shared_ptr<IPlatform> platform)
 
 Host Host::Create() {
     ENTRY_LOG;
-    if (HalFactoryUtility::isAidlServiceAvailable(android::String16("com.rdk.hal.hdmiinput.IHDMIInput"))) {
+    if (((profileType == TV) && HalFactoryUtility::isAidlServiceAvailable(android::String16(IHDMIInput::serviceName().c_str()))) || 
+        ((profileType == STB) && HalFactoryUtility::isAidlServiceAvailable(android::String16(IHDMIOutput::serviceName().c_str())))) {
         DSLOG_INFO("Using AIDL HAL for Host");
         return Host(std::make_shared<dHostAIDLImpl>());
     }

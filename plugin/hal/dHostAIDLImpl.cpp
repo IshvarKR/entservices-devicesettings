@@ -277,15 +277,15 @@ android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onHDCPStatu
 android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onEDID(const std::vector<uint8_t>& edid)
 {
     DSLOG_INFO("HDMIOutput EDID received, size: %zu bytes, profileType=%d (TV=%d, STB=%d)", 
-               edid.size(), m_impl->m_profileType, m_impl->TV, m_impl->STB);
+               edid.size(), profileType, m_impl->TV, m_impl->STB);
 
-    if (m_impl != nullptr && m_impl->m_profileType == STB) {
+    if (m_impl != nullptr && profileType == STB) {
         // For STB profile, cache the EDID received through notification
         std::lock_guard<std::mutex> edidLock(m_impl->m_edidMutex);
         m_impl->m_cachedEdid = edid;
         m_impl->m_edidReceived = true;
         DSLOG_INFO("STB profile: EDID cached, %zu bytes available for GetEDID()", edid.size());
-    } else if (m_impl->m_profileType != STB) {
+    } else if (profileType != STB) {
         DSLOG_DEBUG("TV or unknown profile: EDID notification ignored, use getEDID() method");
     }
 
