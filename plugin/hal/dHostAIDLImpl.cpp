@@ -71,43 +71,26 @@ uint32_t dHostAIDLImpl::GetEDID(uint8_t edId[], const uint16_t edIdLength)
     uint32_t retCode = WPEFramework::Core::ERROR_GENERAL;
     DSLOG_INFO(" edIdLength=%u, profileType=%d (TV=%d, STB=%d)", edIdLength, profileType, TV, STB);
 
-    if (m_aidlHdmiInput != nullptr) {
-        try {
-            if (profileType == TV) {
-                // TV Profile: Fetch EDID directly from IHDMIInput.getEDID()
-                DSLOG_INFO(" Using TV profile - fetching EDID directly from IHDMIInput");
-                std::vector<uint8_t> edidVector;
-                bool success = false;
-                android::binder::Status status = m_aidlHdmiInput->getEDID(&edidVector, &success);
-                
-                if (status.isOk() && success && edidVector.size() <= edIdLength) {
-                    memcpy(edId, edidVector.data(), edidVector.size());
-                    retCode = WPEFramework::Core::ERROR_NONE;
-                    DSLOG_INFO(" SUCCESS - copied %zu bytes from AIDL TV getEDID()", edidVector.size());
-                } else if (status.isOk() && success && edidVector.size() > edIdLength) {
-                    DSLOG_ERR(" Buffer too small - required %zu bytes, provided %u", edidVector.size(), edIdLength);
-                    retCode = WPEFramework::Core::ERROR_BAD_REQUEST;
-                } else {
-                    DSLOG_WARN(" AIDL getEDID failed for TV profile, falling back to DS HAL");
-                }
-            } else if (profileType == STB) {
-                // STB Profile: EDID received through onEDID() callback notification
-                DSLOG_INFO(" Using STB profile - waiting for EDID from onEDID() notification");
-                {
-                    std::lock_guard<std::mutex> edidLock(m_edidMutex);
-                    if (m_edidReceived && m_cachedEdid.size() <= edIdLength) {
-                        memcpy(edId, m_cachedEdid.data(), m_cachedEdid.size());
-                        retCode = WPEFramework::Core::ERROR_NONE;
-                        DSLOG_INFO(" SUCCESS - copied %zu bytes from cached EDID notification", m_cachedEdid.size());
-                    } else if (m_edidReceived && m_cachedEdid.size() > edIdLength) {
-                        DSLOG_ERR(" Buffer too small - required %zu bytes, provided %u", m_cachedEdid.size(), edIdLength);
-                        retCode = WPEFramework::Core::ERROR_BAD_REQUEST;
-                    } else {
-                        DSLOG_WARN(" EDID not yet received from notification on STB profile");
-                    }
-                }
+    if (profileType == STB) {
+        // STB Profile: EDID received through onEDID() callback notification
+        DSLOG_INFO(" Using STB profile - waiting for EDID from onEDID() notification");
+        {
+            std::lock_guard<std::mutex> edidLock(m_edidMutex);
+            if (m_edidReceived && m_cachedEdid.size() <= edIdLength) {
+                memcpy(edId, m_cachedEdid.data(), m_cachedEdid.size());
+                retCode = WPEFramework::Core::ERROR_NONE;
+                DSLOG_INFO(" SUCCESS - copied %zu bytes from cached EDID notification", m_cachedEdid.size());
+            } else if (m_edidReceived && m_cachedEdid.size() > edIdLength) {
+                DSLOG_ERR(" Buffer too small - required %zu bytes, provided %u", m_cachedEdid.size(), edIdLength);
+                retCode = WPEFramework::Core::ERROR_BAD_REQUEST;
             } else {
-                DSLOG_WARN(" Unknown profile type: %d, trying TV path as default", profileType);
+                DSLOG_WARN(" EDID not yet received from notification on STB profile");
+            }
+        }
+    } else {
+        DSLOG_WARN(" Profile type: %d. Taking TV path as default", profileType);
+        if (m_aidlHdmiInput != nullptr) {
+            try {
                 std::vector<uint8_t> edidVector;
                 bool success = false;
                 android::binder::Status status = m_aidlHdmiInput->getEDID(&edidVector, &success);
@@ -120,9 +103,11 @@ uint32_t dHostAIDLImpl::GetEDID(uint8_t edId[], const uint16_t edIdLength)
                     DSLOG_ERR(" Buffer too small - required %zu bytes, provided %u", edidVector.size(), edIdLength);
                     retCode = WPEFramework::Core::ERROR_BAD_REQUEST;
                 }
+            } catch (const std::exception& e) {
+                DSLOG_ERR(" Exception in AIDL GetEDID: %s", e.what());
             }
-        } catch (const std::exception& e) {
-            DSLOG_ERR(" Exception in AIDL GetEDID: %s", e.what());
+        } else {
+            DSLOG_WARN(" AIDL HDMIInput service not available");
         }
     }
 
@@ -183,12 +168,45 @@ bool dHostAIDLImpl::initializeAidlService()
             return false;
         }
 
-        // For STB profile: Register listener for EDID notifications from output controller
-        m_outputControllerListener = new AidlOutputControllerListener(this);
-        
-        // Note: The output controller registration would typically happen
-        // through a different mechanism or via system integration.
-        // This listener is ready to receive onEDID() callbacks.
+        // For STB profile: Get IHDMIOutputManager to access IHDMIOutput
+        sp<IHDMIOutputManager> hdmiOutputManager = sm->checkService(
+            android::String16(IHDMIOutputManager::serviceName().c_str()));
+
+        if (hdmiOutputManager != nullptr) {
+            // Get list of HDMI Output IDs
+            std::vector<IHDMIOutput::Id> outputIds;
+            android::binder::Status status = hdmiOutputManager->getHDMIOutputIds(&outputIds);
+
+            if (status.isOk() && !outputIds.empty()) {
+                // Get the first HDMI Output instance (typically ID=0)
+                status = hdmiOutputManager->getHDMIOutput(outputIds[0], &m_aidlHdmiOutput);
+
+                if (status.isOk() && m_aidlHdmiOutput != nullptr) {
+                    // Create the listener for EDID notifications
+                    m_outputControllerListener = new AidlOutputControllerListener(this);
+
+                    // Register the listener with IHDMIOutput::open()
+                    // This call returns an IHDMIOutputController handle that we store
+                    status = m_aidlHdmiOutput->open(m_outputControllerListener, &m_aidlOutputController);
+
+                    if (status.isOk() && m_aidlOutputController != nullptr) {
+                        DSLOG_INFO("Successfully registered EDID listener with IHDMIOutput::open()");
+                    } else {
+                        DSLOG_WARN("Failed to register listener with IHDMIOutput::open(): %s", 
+                                   status.toString8().string());
+                        m_aidlHdmiOutput = nullptr;
+                        m_outputControllerListener = nullptr;
+                    }
+                } else {
+                    DSLOG_WARN("Failed to get IHDMIOutput instance: %s", status.toString8().string());
+                }
+            } else {
+                DSLOG_WARN("No HDMI Output IDs available or failed to retrieve: %s", 
+                           status.toString8().string());
+            }
+        } else {
+            DSLOG_WARN("AIDL IHDMIOutputManager service not available");
+        }
 
         m_serviceDeathRecipient = new AidlServiceDeathRecipient(this);
         
@@ -197,7 +215,9 @@ bool dHostAIDLImpl::initializeAidlService()
         }
 
         m_aidlInitialized = true;
-        DSLOG_INFO("AIDL HDMIInput service initialized successfully");
+        DSLOG_INFO("AIDL service initialization completed (HDMIInput=%s, HDMIOutput listener=%s)", 
+                   m_aidlHdmiInput ? "OK" : "FAILED",
+                   m_aidlOutputController ? "REGISTERED" : "NOT_REGISTERED");
         return true;
     } catch (const std::exception& e) {
         DSLOG_ERR("Exception initializing AIDL service: %s", e.what());
@@ -211,8 +231,27 @@ bool dHostAIDLImpl::initializeAidlService()
 void dHostAIDLImpl::onAidlServiceDied()
 {
     std::lock_guard<std::mutex> lock(m_aidlMutex);
-    DSLOG_WARN("AIDL HDMIInput service died");
+    DSLOG_WARN("AIDL service died - cleaning up resources");
+
+    // Close the output controller if it's registered
+    if (m_aidlOutputController != nullptr && m_aidlHdmiOutput != nullptr) {
+        try {
+            bool closeResult = false;
+            android::binder::Status status = m_aidlHdmiOutput->close(m_aidlOutputController, &closeResult);
+            if (status.isOk()) {
+                DSLOG_INFO("Successfully closed IHDMIOutputController");
+            } else {
+                DSLOG_WARN("Error closing IHDMIOutputController: %s", status.toString8().string());
+            }
+        } catch (const std::exception& e) {
+            DSLOG_ERR("Exception closing output controller: %s", e.what());
+        }
+        m_aidlOutputController = nullptr;
+    }
+
     m_aidlHdmiInput = nullptr;
+    m_aidlHdmiOutput = nullptr;
+    m_outputControllerListener = nullptr;
     m_aidlInitialized = false;
 }
 
@@ -238,18 +277,18 @@ android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onHDCPStatu
 android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onEDID(const std::vector<uint8_t>& edid)
 {
     DSLOG_INFO("HDMIOutput EDID received, size: %zu bytes, profileType=%d (TV=%d, STB=%d)", 
-               edid.size(), profileType, TV, STB);
-    
-    if (m_impl != nullptr && profileType == STB) {
+               edid.size(), m_impl->m_profileType, m_impl->TV, m_impl->STB);
+
+    if (m_impl != nullptr && m_impl->m_profileType == STB) {
         // For STB profile, cache the EDID received through notification
         std::lock_guard<std::mutex> edidLock(m_impl->m_edidMutex);
         m_impl->m_cachedEdid = edid;
         m_impl->m_edidReceived = true;
         DSLOG_INFO("STB profile: EDID cached, %zu bytes available for GetEDID()", edid.size());
-    } else if (profileType != STB) {
+    } else if (m_impl->m_profileType != STB) {
         DSLOG_DEBUG("TV or unknown profile: EDID notification ignored, use getEDID() method");
     }
-    
+
     return android::binder::Status::ok();
 }
 

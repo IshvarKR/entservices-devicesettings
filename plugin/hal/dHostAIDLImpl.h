@@ -96,6 +96,8 @@ public:
 private:
     // AIDL Service state
     sp<IHDMIInput> m_aidlHdmiInput;
+    sp<IHDMIOutput> m_aidlHdmiOutput;
+    sp<IHDMIOutputController> m_aidlOutputController;
     sp<IHDMIOutputControllerListener> m_aidlOutputListener;
     std::mutex m_aidlMutex;
     std::mutex m_edidMutex;
