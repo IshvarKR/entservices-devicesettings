@@ -28,6 +28,10 @@
 #include <vector>
 #include <mutex>
 
+#ifdef LOG_PRI
+#undef LOG_PRI
+#endif
+
 #include "dHost.h"
 #include "dsHost.h"
 #include "dsError.h"

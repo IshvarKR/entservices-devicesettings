@@ -161,8 +161,18 @@ bool dHostAIDLImpl::initializeAidlService()
         }
 
         // Get HDMIInput service for direct EDID retrieval (TV profile)
-        m_aidlHdmiInput = sm->checkService(android::String16(IHDMIInput::serviceName().c_str()));
-        
+        sp<IHDMIInputManager> hdmiInputManager = sm->checkService(android::String16(IHDMIInputManager::serviceName().c_str()));
+        if (hdmiInputManager != nullptr) {
+            // Get list of HDMI Input IDs
+            std::vector<IHDMIInput::Id> inputIds;
+            android::binder::Status status = hdmiInputManager->getHDMIInputIds(&inputIds);
+
+            if (status.isOk() && !inputIds.empty()) {
+                // Get the first HDMI Input instance (typically ID=0)
+                status = hdmiInputManager->getHDMIInput(inputIds[0], &m_aidlHdmiInput);
+            }
+        }
+
         if (m_aidlHdmiInput == nullptr) {
             DSLOG_WARN("AIDL HDMIInput service not available");
             return false;
@@ -277,7 +287,7 @@ android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onHDCPStatu
 android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onEDID(const std::vector<uint8_t>& edid)
 {
     DSLOG_INFO("HDMIOutput EDID received, size: %zu bytes, profileType=%d (TV=%d, STB=%d)", 
-               edid.size(), profileType, m_impl->TV, m_impl->STB);
+               edid.size(), profileType, TV, STB);
 
     if (m_impl != nullptr && profileType == STB) {
         // For STB profile, cache the EDID received through notification
@@ -286,7 +296,7 @@ android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onEDID(cons
         m_impl->m_edidReceived = true;
         DSLOG_INFO("STB profile: EDID cached, %zu bytes available for GetEDID()", edid.size());
     } else if (profileType != STB) {
-        DSLOG_DEBUG("TV or unknown profile: EDID notification ignored, use getEDID() method");
+        DSLOG_WARN("TV or unknown profile: EDID notification ignored, use getEDID() method");
     }
 
     return android::binder::Status::ok();
