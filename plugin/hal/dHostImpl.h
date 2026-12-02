@@ -35,7 +35,9 @@
 #include <WPEFramework/interfaces/IDeviceSettingsHost.h>
 #include "DeviceSettingsTypes.h"
 
-
+#ifdef LOG_PRI
+#undef LOG_PRI
+#endif
 
 // Static global variables from dsHost.cpp conversion
 static int host_isInitialized = 0;

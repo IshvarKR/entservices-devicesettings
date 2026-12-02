@@ -210,10 +210,9 @@ bool dHostAIDLImpl::initializeAidlService()
 
         m_serviceDeathRecipient = new AidlServiceDeathRecipient(this);
         
-        if (m_aidlHdmiInput->asBinder() != nullptr) {
-            m_aidlHdmiInput->asBinder()->linkToDeath(m_serviceDeathRecipient);
+        if (m_aidlHdmiMgr != nullptr && android::IInterface::asBinder(m_aidlHdmiMgr) != nullptr) {
+            android::IInterface::asBinder(m_aidlHdmiMgr)->linkToDeath(m_serviceDeathRecipient);
         }
-
         m_aidlInitialized = true;
         DSLOG_INFO("AIDL service initialization completed (HDMIInput=%s, HDMIOutput listener=%s)", 
                    m_aidlHdmiInput ? "OK" : "FAILED",
@@ -268,7 +267,8 @@ android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onFrameRate
 }
 
 android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onHDCPStatusChanged(
-    HDCPStatus hdcpStatus, HDCPProtocolVersion hdcpProtocolVersion)
+    com::rdk::hal::hdmioutput::HDCPStatus hdcpStatus,
+    com::rdk::hal::hdmioutput::HDCPProtocolVersion hdcpProtocolVersion)
 {
     DSLOG_INFO("HDMIOutput HDCP status changed");
     return android::binder::Status::ok();

@@ -43,6 +43,7 @@
 #include <utils/String16.h>
 
 #include <com/rdk/hal/hdmiinput/IHDMIInput.h>
+#include <com/rdk/hal/hdmiinput/IHDMIInputManager.h>
 #include <com/rdk/hal/hdmiinput/IHDMIInputController.h>
 #include <com/rdk/hal/hdmioutput/IHDMIOutput.h>
 #include <com/rdk/hal/hdmioutput/IHDMIOutputManager.h>
@@ -112,7 +113,7 @@ private:
 
         android::binder::Status onHotPlugDetectStateChanged(bool state) override;
         android::binder::Status onFrameRateChanged() override;
-        android::binder::Status onHDCPStatusChanged(HDCPStatus hdcpStatus, HDCPProtocolVersion hdcpProtocolVersion) override;
+        android::binder::Status onHDCPStatusChanged(com::rdk::hal::hdmioutput::HDCPStatus hdcpStatus, com::rdk::hal::hdmioutput::HDCPProtocolVersion hdcpProtocolVersion) override;
         android::binder::Status onEDID(const std::vector<uint8_t>& edid) override;
         int32_t getInterfaceVersion() override { return 1000; }
         std::string getInterfaceHash() override { return "19404cdb282a1b4946d330b0bb3cafdfcec8680c"; }
