@@ -28,10 +28,6 @@
 #include <vector>
 #include <mutex>
 
-#ifdef LOG_PRI
-#undef LOG_PRI
-#endif
-
 #include "dHost.h"
 #include "dsHost.h"
 #include "dsError.h"
@@ -54,6 +50,10 @@
 #include <com/rdk/hal/hdmioutput/IHDMIOutputController.h>
 #include <com/rdk/hal/hdmioutput/IHDMIOutputControllerListener.h>
 #include <com/rdk/hal/hdmioutput/BnHDMIOutputControllerListener.h>
+
+#ifdef LOG_PRI
+#undef LOG_PRI
+#endif
 
 using android::sp;
 using android::defaultServiceManager;

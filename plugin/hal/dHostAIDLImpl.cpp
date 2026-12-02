@@ -161,7 +161,7 @@ bool dHostAIDLImpl::initializeAidlService()
         }
 
         // Get HDMIInput service for direct EDID retrieval (TV profile)
-        sp<IHDMIInputManager> hdmiInputManager = sm->checkService(android::String16(IHDMIInputManager::serviceName().c_str()));
+        sp<IHDMIInputManager> hdmiInputManager = android::interface_cast<IHDMIInputManager>(sm->checkService(android::String16(IHDMIInputManager::serviceName().c_str())));
         if (hdmiInputManager != nullptr) {
             // Get list of HDMI Input IDs
             std::vector<IHDMIInput::Id> inputIds;
@@ -179,8 +179,8 @@ bool dHostAIDLImpl::initializeAidlService()
         }
 
         // For STB profile: Get IHDMIOutputManager to access IHDMIOutput
-        sp<IHDMIOutputManager> hdmiOutputManager = sm->checkService(
-            android::String16(IHDMIOutputManager::serviceName().c_str()));
+        sp<IHDMIOutputManager> hdmiOutputManager = android::interface_cast<IHDMIOutputManager>(
+            sm->checkService(android::String16(IHDMIOutputManager::serviceName().c_str())));
 
         if (hdmiOutputManager != nullptr) {
             // Get list of HDMI Output IDs
@@ -220,9 +220,13 @@ bool dHostAIDLImpl::initializeAidlService()
 
         m_serviceDeathRecipient = new AidlServiceDeathRecipient(this);
         
-        if (m_aidlHdmiMgr != nullptr && android::IInterface::asBinder(m_aidlHdmiMgr) != nullptr) {
-            android::IInterface::asBinder(m_aidlHdmiMgr)->linkToDeath(m_serviceDeathRecipient);
+        if (hdmiInputManager != nullptr && android::IInterface::asBinder(hdmiInputManager) != nullptr) {
+            android::IInterface::asBinder(hdmiInputManager)->linkToDeath(m_serviceDeathRecipient);
         }
+        if (hdmiOutputManager != nullptr && android::IInterface::asBinder(hdmiOutputManager) != nullptr) {
+            android::IInterface::asBinder(hdmiOutputManager)->linkToDeath(m_serviceDeathRecipient);
+        }
+
         m_aidlInitialized = true;
         DSLOG_INFO("AIDL service initialization completed (HDMIInput=%s, HDMIOutput listener=%s)", 
                    m_aidlHdmiInput ? "OK" : "FAILED",
