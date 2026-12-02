@@ -18,29 +18,11 @@
  */
 #pragma once
 
-#include <cstdint>
-#include <cstdio>
-#include <dlfcn.h>
-#include <iostream>
-#include <functional>
-#include <string>
-#include <unordered_map>
-#include <vector>
-#include <mutex>
-
 #include "dHost.h"
-#include "dsHost.h"
-#include "dsError.h"
-#include "dsUtl.h"
-#include "dsTypes.h"
 
-#include <WPEFramework/interfaces/IDeviceSettingsHost.h>
-#include "DeviceSettingsTypes.h"
-
-#include <binder/IServiceManager.h>
-#include <binder/ProcessState.h>
-#include <utils/StrongPointer.h>
-#include <utils/String16.h>
+#ifdef LOG_PRI
+#undef LOG_PRI
+#endif
 
 #include <com/rdk/hal/hdmiinput/IHDMIInput.h>
 #include <com/rdk/hal/hdmiinput/IHDMIInputManager.h>
@@ -51,15 +33,17 @@
 #include <com/rdk/hal/hdmioutput/IHDMIOutputControllerListener.h>
 #include <com/rdk/hal/hdmioutput/BnHDMIOutputControllerListener.h>
 
-#ifdef LOG_PRI
-#undef LOG_PRI
-#endif
+#include <cstdint>
+#include <cstdio>
+#include <dlfcn.h>
+#include <iostream>
+#include <functional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include <mutex>
 
 using android::sp;
-using android::defaultServiceManager;
-using android::interface_cast;
-using android::String16;
-using android::ProcessState;
 
 using namespace com::rdk::hal::hdmiinput;
 using namespace com::rdk::hal::hdmioutput;

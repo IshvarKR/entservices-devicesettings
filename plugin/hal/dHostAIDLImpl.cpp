@@ -16,10 +16,29 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+#include "dsHost.h"
+#include "dsError.h"
+#include "dsUtl.h"
+#include "dsTypes.h"
+
 #include "dHostAIDLImpl.h"
 #include "DeviceSettingsLogger.h"
 #include "DeviceSettingsTypes.h"
 #include <dlfcn.h>
+
+#include <WPEFramework/interfaces/IDeviceSettingsHost.h>
+#include "DeviceSettingsTypes.h"
+
+#include <binder/IServiceManager.h>
+#include <binder/ProcessState.h>
+#include <utils/StrongPointer.h>
+#include <utils/String16.h>
+
+using android::defaultServiceManager;
+using android::interface_cast;
+using android::String16;
+using android::ProcessState;
 
 using namespace std;
 using namespace WPEFramework;
