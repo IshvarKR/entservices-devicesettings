@@ -41,17 +41,23 @@
 #include <binder/ProcessState.h>
 #include <utils/StrongPointer.h>
 #include <utils/String16.h>
+
 #include <com/rdk/hal/hdmiinput/IHDMIInput.h>
 #include <com/rdk/hal/hdmiinput/IHDMIInputController.h>
-#include <com/rdk/hal/hdmiinput/IHDMIInputControllerListener.h>
-#include <com/rdk/hal/hdmiinput/BnHDMIInputControllerListener.h>
+#include <com/rdk/hal/hdmioutput/IHDMIOutput.h>
+#include <com/rdk/hal/hdmioutput/IHDMIOutputManager.h>
+#include <com/rdk/hal/hdmioutput/IHDMIOutputController.h>
+#include <com/rdk/hal/hdmioutput/IHDMIOutputControllerListener.h>
+#include <com/rdk/hal/hdmioutput/BnHDMIOutputControllerListener.h>
 
 using android::sp;
 using android::defaultServiceManager;
 using android::interface_cast;
 using android::String16;
 using android::ProcessState;
+
 using namespace com::rdk::hal::hdmiinput;
+using namespace com::rdk::hal::hdmioutput;
 
 // MS12 Configuration constants
 #ifndef MS12_CONFIG_BUF_SIZE
@@ -90,14 +96,17 @@ public:
 private:
     // AIDL Service state
     sp<IHDMIInput> m_aidlHdmiInput;
-    sp<IHDMIInputController> m_aidlController;
-    sp<IHDMIInputControllerListener> m_aidlCtrlListener;
+    sp<IHDMIOutputControllerListener> m_aidlOutputListener;
     std::mutex m_aidlMutex;
+    std::mutex m_edidMutex;
     bool m_aidlInitialized{false};
+    std::vector<uint8_t> m_cachedEdid;
+    bool m_edidReceived{false};
+    bool host_isPlatInitialized = false;
 
-    class AidlControllerListener : public BnHDMIInputControllerListener {
+    class AidlOutputControllerListener : public BnHDMIOutputControllerListener {
     public:
-        explicit AidlControllerListener(dHostAIDLImpl* impl) : m_impl(impl) {}
+        explicit AidlOutputControllerListener(dHostAIDLImpl* impl) : m_impl(impl) {}
 
         android::binder::Status onHotPlugDetectStateChanged(bool state) override;
         android::binder::Status onFrameRateChanged() override;
@@ -110,7 +119,7 @@ private:
         dHostAIDLImpl* m_impl;
     };
 
-    sp<AidlControllerListener> m_controllerListener;
+    sp<AidlOutputControllerListener> m_outputControllerListener;
 
     class AidlServiceDeathRecipient : public android::IBinder::DeathRecipient {
     public:
