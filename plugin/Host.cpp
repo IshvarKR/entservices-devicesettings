@@ -29,6 +29,7 @@
 #include "Host.h"
 #include "hal/dHostImpl.h"
 #include "hal/dHostAIDLImpl.h"
+#include "HalFactoryUtility.h"
 
 Host::Host(std::shared_ptr<IPlatform> platform)
     : _platform(std::move(platform))
@@ -38,11 +39,11 @@ Host::Host(std::shared_ptr<IPlatform> platform)
 
 Host Host::Create() {
     ENTRY_LOG;
-    if (HalFactoryUtility::isAidlServiceAvailable(android::String16(com::rdk::hal::deviceinfo::IDeviceInfo::serviceName().c_str()))) {
-        DSLOG_INFO("Using AIDL HAL");
+    if (HalFactoryUtility::isAidlServiceAvailable(android::String16("com.rdk.hal.hdmiinput.IHDMIInput"))) {
+        DSLOG_INFO("Using AIDL HAL for Host");
         return Host(std::make_shared<dHostAIDLImpl>());
     }
-    DSLOG_INFO("Using RDKV HAL");
+    DSLOG_INFO("Using RDKV HAL for Host");
     return Host(std::make_shared<dHostImpl>());
 }
 
@@ -82,4 +83,4 @@ uint32_t Host::GetMS12ConfigType(string &ms12Config) {
         DSLOG_ERR("FAILED - result=%u", result);
     }
     return result;
-} // namespace end
+}
