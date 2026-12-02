@@ -28,6 +28,7 @@
 #include "secure_wrapper.h"
 #include "Host.h"
 #include "hal/dHostImpl.h"
+#include "hal/dHostAIDLImpl.h"
 
 Host::Host(std::shared_ptr<IPlatform> platform)
     : _platform(std::move(platform))
@@ -36,6 +37,12 @@ Host::Host(std::shared_ptr<IPlatform> platform)
 }
 
 Host Host::Create() {
+    ENTRY_LOG;
+    if (HalFactoryUtility::isAidlServiceAvailable(android::String16(com::rdk::hal::deviceinfo::IDeviceInfo::serviceName().c_str()))) {
+        DSLOG_INFO("Using AIDL HAL");
+        return Host(std::make_shared<dHostAIDLImpl>());
+    }
+    DSLOG_INFO("Using RDKV HAL");
     return Host(std::make_shared<dHostImpl>());
 }
 
