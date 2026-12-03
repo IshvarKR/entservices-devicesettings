@@ -514,13 +514,14 @@ void dDisplayAIDLImpl::InitialiseHAL()
         }
     }
 
+    DSLOG_INFO("%zu of %zu HDMI outputs opened", _devices.size(), ids.size());
     if (_devices.empty()) {
         _factoryPanel.clear();
         _panel.clear();
         _manager.clear();
         return;
     }
-    DSLOG_INFO("%zu of %zu HDMI outputs opened", _devices.size(), ids.size());
+
     getPersistenceValue();
     _opened = true;
 }
@@ -622,6 +623,7 @@ uint32_t dDisplayAIDLImpl::GetDisplay(const int32_t type, const int32_t index, i
     }
 
     std::lock_guard<std::mutex> lock(_adminLock);
+    DSLOG_INFO("_opened=%d, _devices.size()=%zu", _opened, _devices.size());
     if (!_opened || static_cast<size_t>(index) >= _devices.size()) {
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
