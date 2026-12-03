@@ -201,9 +201,6 @@ def run_suite(suite_name, selected_tests=None):
     failed_cases = []
     for tc_name, tc_fn in test_cases:
         log_info(f"\n{'=' * 60}\nRunning: {tc_name}\n{'=' * 60}")
-        captured = io.StringIO()
-        original_stdout = sys.stdout
-        sys.stdout = captured
         activated_callsigns = []
         result = False
         try:
@@ -226,10 +223,7 @@ def run_suite(suite_name, selected_tests=None):
             except Exception:
                 result = False
                 log_error(f"Cleanup raised in {tc_name}:\n{traceback.format_exc()}")
-            finally:
-                sys.stdout = original_stdout
 
-        print(captured.getvalue(), end="")
         if result == SKIPPED:
             skipped += 1
             skipped_cases.append(tc_name)

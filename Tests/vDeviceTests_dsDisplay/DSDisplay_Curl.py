@@ -12,7 +12,7 @@ def _request(method, params=None, timeout=8, request_id=42):
     if params is not None:
         payload["params"] = params
     return [
-        "curl", "-sS", "--max-time", str(timeout),
+        "curl", "-vvv", "-sS", "--max-time", str(timeout),
         "--header", "Content-Type: application/json",
         "--request", "POST", "--data", json.dumps(payload),
         WPEFRAMEWORK_JSONRPC_URL,
