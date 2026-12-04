@@ -583,15 +583,16 @@ void HdmiOutputHelper::OnHdcp(const int32_t id, const HdcpStatus status, const H
 
 void HdmiOutputHelper::OnEdid(const int32_t id, const std::vector<uint8_t>& edid)
 {
+    DSLOG_INFO("EDID received for HDMI output id=%d (%zu bytes)", id, edid.size());
     {
         std::lock_guard<std::mutex> state(_stateLock);
         auto it = _entries.find(id);
         if (it == _entries.end()) {
+            DSLOG_WARN("EDID received for unknown HDMI output id=%d", id);
             return;
         }
         it->second.edid = edid;
     }
-    DSLOG_INFO("EDID received for HDMI output id=%d (%zu bytes)", id, edid.size());
     _edidCv.notify_all();
 }
 
