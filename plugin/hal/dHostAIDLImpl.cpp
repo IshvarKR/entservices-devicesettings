@@ -17,318 +17,205 @@
  * limitations under the License.
  */
 
-#include "dsHost.h"
-#include "dsError.h"
-#include "dsUtl.h"
-#include "dsTypes.h"
-
 #include "dHostAIDLImpl.h"
+
 #include "DeviceSettingsLogger.h"
 #include "DeviceSettingsTypes.h"
-#include <dlfcn.h>
+#include "dsError.h"
+#include "dsHost.h"
+#include "dsTypes.h"
+#include "dsUtl.h"
 
 #include <WPEFramework/interfaces/IDeviceSettingsHost.h>
-#include "DeviceSettingsTypes.h"
-
 #include <binder/IServiceManager.h>
-#include <binder/ProcessState.h>
-#include <utils/StrongPointer.h>
-#include <utils/String16.h>
+#include <cstring>
 
-using android::defaultServiceManager;
-using android::interface_cast;
-using android::String16;
-using android::ProcessState;
-
-using namespace std;
 using namespace WPEFramework;
 
 dHostAIDLImpl::dHostAIDLImpl()
 {
     DSLOG_INFO("Constructor");
-    getInstance() = this;
-    InitialiseHAL();
 }
 
 dHostAIDLImpl::~dHostAIDLImpl()
 {
     DSLOG_INFO("Destructor");
     DeInitialiseHAL();
-    getInstance() = nullptr;
-}
-
-dHostAIDLImpl*& dHostAIDLImpl::getInstance()
-{
-    static dHostAIDLImpl* instance = nullptr;
-    return instance;
 }
 
 void dHostAIDLImpl::InitialiseHAL()
 {
-    if (!host_isPlatInitialized) {
-        DSLOG_INFO("<dsHost AIDL>");
-        if (initializeAidlService()) {
-            host_isPlatInitialized = true;
-            DSLOG_INFO(" AIDL service initialized successfully");
-        } else {
-            DSLOG_WARN(" Failed to initialize AIDL service.");
-        }
-        getPersistenceValue();
+    if (host_isPlatInitialized) {
+        return;
     }
+
+    DSLOG_INFO("<dsHost AIDL>");
+    if (!initializeAidlService()) {
+        DSLOG_WARN("Failed to initialize AIDL service");
+        return;
+    }
+
+    host_isPlatInitialized = true;
+    DSLOG_INFO("AIDL service initialized successfully");
+    getPersistenceValue();
 }
 
 void dHostAIDLImpl::DeInitialiseHAL()
 {
-    if (host_isPlatInitialized) {
+    HdmiOutputHelper::Lease outputLease;
+    {
+        std::lock_guard<std::mutex> lock(m_aidlMutex);
+        outputLease = std::move(m_outputLease);
+        m_outputId = -1;
+        m_aidlHdmiInput.clear();
+        m_aidlInitialized = false;
         host_isPlatInitialized = false;
-        DSLOG_INFO(" dsHost HAL de-initialized successfully");
     }
+    outputLease.Reset();
+    DSLOG_INFO("dsHost HAL de-initialized successfully");
 }
 
 uint32_t dHostAIDLImpl::GetEDID(uint8_t edId[], const uint16_t edIdLength)
 {
-    uint32_t retCode = WPEFramework::Core::ERROR_GENERAL;
-    DSLOG_INFO(" edIdLength=%u, profileType=%d (TV=%d, STB=%d)", edIdLength, profileType, TV, STB);
+    if (edId == nullptr || edIdLength == 0) {
+        return Core::ERROR_BAD_REQUEST;
+    }
+
+    DSLOG_INFO("edIdLength=%u, profileType=%d (TV=%d, STB=%d)", edIdLength, profileType, TV, STB);
 
     if (profileType == STB) {
-        // STB Profile: EDID received through onEDID() callback notification
-        DSLOG_INFO(" Using STB profile - waiting for EDID from onEDID() notification");
+        int32_t outputId = -1;
         {
-            std::lock_guard<std::mutex> edidLock(m_edidMutex);
-            if (m_edidReceived && m_cachedEdid.size() <= edIdLength) {
-                memcpy(edId, m_cachedEdid.data(), m_cachedEdid.size());
-                retCode = WPEFramework::Core::ERROR_NONE;
-                DSLOG_INFO(" SUCCESS - copied %zu bytes from cached EDID notification", m_cachedEdid.size());
-            } else if (m_edidReceived && m_cachedEdid.size() > edIdLength) {
-                DSLOG_ERR(" Buffer too small - required %zu bytes, provided %u", m_cachedEdid.size(), edIdLength);
-                retCode = WPEFramework::Core::ERROR_BAD_REQUEST;
-            } else {
-                DSLOG_WARN(" EDID not yet received from notification on STB profile");
-            }
+            std::lock_guard<std::mutex> lock(m_aidlMutex);
+            outputId = m_outputId;
         }
-    } else {
-        DSLOG_WARN(" Profile type: %d. Taking TV path as default", profileType);
-        if (m_aidlHdmiInput != nullptr) {
-            try {
-                std::vector<uint8_t> edidVector;
-                bool success = false;
-                android::binder::Status status = m_aidlHdmiInput->getEDID(&edidVector, &success);
-                
-                if (status.isOk() && success && edidVector.size() <= edIdLength) {
-                    memcpy(edId, edidVector.data(), edidVector.size());
-                    retCode = WPEFramework::Core::ERROR_NONE;
-                    DSLOG_INFO(" SUCCESS - copied %zu bytes from AIDL default getEDID()", edidVector.size());
-                } else if (status.isOk() && success && edidVector.size() > edIdLength) {
-                    DSLOG_ERR(" Buffer too small - required %zu bytes, provided %u", edidVector.size(), edIdLength);
-                    retCode = WPEFramework::Core::ERROR_BAD_REQUEST;
-                }
-            } catch (const std::exception& e) {
-                DSLOG_ERR(" Exception in AIDL GetEDID: %s", e.what());
-            }
-        } else {
-            DSLOG_WARN(" AIDL HDMIInput service not available");
+        if (outputId < 0) {
+            DSLOG_ERR("No shared HDMI output session is available");
+            return Core::ERROR_GENERAL;
         }
+
+        std::vector<uint8_t> edid;
+        const auto status = HdmiOutputHelper::Instance().GetEdid(
+            outputId, edid, std::chrono::milliseconds(1000));
+        if (status != HdmiOutputHelper::EdidStatus::AVAILABLE) {
+            DSLOG_WARN("EDID is not available from HDMI output id=%d (status=%d)",
+                outputId, static_cast<int>(status));
+            return Core::ERROR_GENERAL;
+        }
+        if (edid.size() > edIdLength) {
+            DSLOG_ERR("Buffer too small - required %zu bytes, provided %u", edid.size(), edIdLength);
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        std::memcpy(edId, edid.data(), edid.size());
+        DSLOG_INFO("Copied %zu bytes from the shared HDMI output EDID cache", edid.size());
+        return Core::ERROR_NONE;
     }
 
-    return retCode;
+    android::sp<IHDMIInput> hdmiInput;
+    {
+        std::lock_guard<std::mutex> lock(m_aidlMutex);
+        hdmiInput = m_aidlHdmiInput;
+    }
+    if (hdmiInput == nullptr) {
+        DSLOG_WARN("AIDL HDMIInput service not available");
+        return Core::ERROR_GENERAL;
+    }
+
+    std::vector<uint8_t> edid;
+    bool success = false;
+    const android::binder::Status status = hdmiInput->getEDID(&edid, &success);
+    if (!status.isOk() || !success) {
+        DSLOG_ERR("HDMIInput.getEDID failed: %s", status.toString8().c_str());
+        return Core::ERROR_GENERAL;
+    }
+    if (edid.size() > edIdLength) {
+        DSLOG_ERR("Buffer too small - required %zu bytes, provided %u", edid.size(), edIdLength);
+        return Core::ERROR_BAD_REQUEST;
+    }
+
+    std::memcpy(edId, edid.data(), edid.size());
+    DSLOG_INFO("Copied %zu bytes from HDMIInput.getEDID()", edid.size());
+    return Core::ERROR_NONE;
 }
 
-uint32_t dHostAIDLImpl::GetMS12ConfigType(string &ms12Config)
+uint32_t dHostAIDLImpl::GetMS12ConfigType(string& ms12Config)
 {
-    uint32_t retCode = WPEFramework::Core::ERROR_GENERAL;
-    
     try {
         ms12Config = device::HostPersistence::getInstance().getDefaultProperty("MS12.Config.Type");
-        DSLOG_INFO(" SUCCESS - ms12Config='%s'", ms12Config.c_str());
-        retCode = WPEFramework::Core::ERROR_NONE;
+        DSLOG_INFO("ms12Config='%s'", ms12Config.c_str());
     } catch (const std::exception& e) {
-        DSLOG_WARN(" Failed to retrieve config from default persistence: %s", e.what());
+        DSLOG_WARN("Failed to retrieve config from default persistence: %s", e.what());
         ms12Config = "CONFIG_NONE";
-        retCode = WPEFramework::Core::ERROR_NONE;
     } catch (...) {
-        DSLOG_WARN(" Unknown error retrieving config from default persistence");
+        DSLOG_WARN("Unknown error retrieving config from default persistence");
         ms12Config = "CONFIG_NONE";
-        retCode = WPEFramework::Core::ERROR_NONE;
     }
-    
-    return retCode;
+    return Core::ERROR_NONE;
 }
 
-void dHostAIDLImpl::setAllCallbacks(const CallbackBundle& bundle)
+void dHostAIDLImpl::setAllCallbacks(const CallbackBundle&)
 {
-    ENTRY_LOG;
-    EXIT_LOG;
 }
 
 void dHostAIDLImpl::getPersistenceValue()
 {
-    ENTRY_LOG;
-    EXIT_LOG;
 }
-
 
 bool dHostAIDLImpl::initializeAidlService()
 {
     std::lock_guard<std::mutex> lock(m_aidlMutex);
-
-    try {
-        android::sp<android::IServiceManager> sm = android::defaultServiceManager();
-        
-        if (sm == nullptr) {
-            DSLOG_ERR("Failed to get service manager");
-            return false;
-        }
-
-        // Get HDMIInput service for direct EDID retrieval (TV profile)
-        sp<IHDMIInputManager> hdmiInputManager = android::interface_cast<IHDMIInputManager>(sm->checkService(android::String16(IHDMIInputManager::serviceName().c_str())));
-        if (hdmiInputManager != nullptr) {
-            // Get list of HDMI Input IDs
-            std::vector<IHDMIInput::Id> inputIds;
-            android::binder::Status status = hdmiInputManager->getHDMIInputIds(&inputIds);
-
-            if (status.isOk() && !inputIds.empty()) {
-                // Get the first HDMI Input instance (typically ID=0)
-                status = hdmiInputManager->getHDMIInput(inputIds[0], &m_aidlHdmiInput);
-            }
-        }
-
-        if (m_aidlHdmiInput == nullptr) {
-            DSLOG_WARN("AIDL HDMIInput service not available");
-            return false;
-        }
-
-        // For STB profile: Get IHDMIOutputManager to access IHDMIOutput
-        sp<IHDMIOutputManager> hdmiOutputManager = android::interface_cast<IHDMIOutputManager>(
-            sm->checkService(android::String16(IHDMIOutputManager::serviceName().c_str())));
-
-        if (hdmiOutputManager != nullptr) {
-            // Get list of HDMI Output IDs
-            std::vector<IHDMIOutput::Id> outputIds;
-            android::binder::Status status = hdmiOutputManager->getHDMIOutputIds(&outputIds);
-
-            if (status.isOk() && !outputIds.empty()) {
-                // Get the first HDMI Output instance (typically ID=0)
-                status = hdmiOutputManager->getHDMIOutput(outputIds[0], &m_aidlHdmiOutput);
-
-                if (status.isOk() && m_aidlHdmiOutput != nullptr) {
-                    // Create the listener for EDID notifications
-                    m_outputControllerListener = new AidlOutputControllerListener(this);
-
-                    // Register the listener with IHDMIOutput::open()
-                    // This call returns an IHDMIOutputController handle that we store
-                    status = m_aidlHdmiOutput->open(m_outputControllerListener, &m_aidlOutputController);
-
-                    if (status.isOk() && m_aidlOutputController != nullptr) {
-                        DSLOG_INFO("Successfully registered EDID listener with IHDMIOutput::open()");
-                    } else {
-                        DSLOG_WARN("Failed to register listener with IHDMIOutput::open(): %s", 
-                                   status.toString8().string());
-                        m_aidlHdmiOutput = nullptr;
-                        m_outputControllerListener = nullptr;
-                    }
-                } else {
-                    DSLOG_WARN("Failed to get IHDMIOutput instance: %s", status.toString8().string());
-                }
-            } else {
-                DSLOG_WARN("No HDMI Output IDs available or failed to retrieve: %s", 
-                           status.toString8().string());
-            }
-        } else {
-            DSLOG_WARN("AIDL IHDMIOutputManager service not available");
-        }
-
-        m_serviceDeathRecipient = new AidlServiceDeathRecipient(this);
-        
-        if (hdmiInputManager != nullptr && android::IInterface::asBinder(hdmiInputManager) != nullptr) {
-            android::IInterface::asBinder(hdmiInputManager)->linkToDeath(m_serviceDeathRecipient);
-        }
-        if (hdmiOutputManager != nullptr && android::IInterface::asBinder(hdmiOutputManager) != nullptr) {
-            android::IInterface::asBinder(hdmiOutputManager)->linkToDeath(m_serviceDeathRecipient);
-        }
-
-        m_aidlInitialized = true;
-        DSLOG_INFO("AIDL service initialization completed (HDMIInput=%s, HDMIOutput listener=%s)", 
-                   m_aidlHdmiInput ? "OK" : "FAILED",
-                   m_aidlOutputController ? "REGISTERED" : "NOT_REGISTERED");
+    if (m_aidlInitialized) {
         return true;
-    } catch (const std::exception& e) {
-        DSLOG_ERR("Exception initializing AIDL service: %s", e.what());
-        return false;
-    } catch (...) {
-        DSLOG_ERR("Unknown exception initializing AIDL service");
-        return false;
     }
-}
 
-void dHostAIDLImpl::onAidlServiceDied()
-{
-    std::lock_guard<std::mutex> lock(m_aidlMutex);
-    DSLOG_WARN("AIDL service died - cleaning up resources");
-
-    // Close the output controller if it's registered
-    if (m_aidlOutputController != nullptr && m_aidlHdmiOutput != nullptr) {
-        try {
-            bool closeResult = false;
-            android::binder::Status status = m_aidlHdmiOutput->close(m_aidlOutputController, &closeResult);
-            if (status.isOk()) {
-                DSLOG_INFO("Successfully closed IHDMIOutputController");
-            } else {
-                DSLOG_WARN("Error closing IHDMIOutputController: %s", status.toString8().string());
-            }
-        } catch (const std::exception& e) {
-            DSLOG_ERR("Exception closing output controller: %s", e.what());
+    if (profileType == STB) {
+        std::vector<int32_t> outputIds;
+        if (!HdmiOutputHelper::Instance().GetOutputIds(outputIds) || outputIds.empty()) {
+            DSLOG_ERR("No HDMI output is available for the STB profile");
+            return false;
         }
-        m_aidlOutputController = nullptr;
+
+        HdmiOutputHelper::Callbacks callbacks;
+        m_outputLease = HdmiOutputHelper::Instance().Acquire(outputIds.front(), std::move(callbacks));
+        if (!m_outputLease.HasController()) {
+            DSLOG_ERR("Unable to acquire the shared HDMI output controller for id=%d", outputIds.front());
+            m_outputLease.Reset();
+            return false;
+        }
+
+        m_outputId = outputIds.front();
+        m_aidlInitialized = true;
+        DSLOG_INFO("Acquired shared HDMI output id=%d (status=%d)",
+            m_outputId, static_cast<int>(m_outputLease.GetStatus()));
+        return true;
     }
 
-    m_aidlHdmiInput = nullptr;
-    m_aidlHdmiOutput = nullptr;
-    m_outputControllerListener = nullptr;
-    m_aidlInitialized = false;
-}
-
-android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onHotPlugDetectStateChanged(bool state)
-{
-    DSLOG_INFO("HDMIOutput hot plug detect state changed: %s", state ? "connected" : "disconnected");
-    return android::binder::Status::ok();
-}
-
-android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onFrameRateChanged()
-{
-    DSLOG_INFO("HDMIOutput frame rate changed");
-    return android::binder::Status::ok();
-}
-
-android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onHDCPStatusChanged(
-    com::rdk::hal::hdmioutput::HDCPStatus hdcpStatus,
-    com::rdk::hal::hdmioutput::HDCPProtocolVersion hdcpProtocolVersion)
-{
-    DSLOG_INFO("HDMIOutput HDCP status changed");
-    return android::binder::Status::ok();
-}
-
-android::binder::Status dHostAIDLImpl::AidlOutputControllerListener::onEDID(const std::vector<uint8_t>& edid)
-{
-    DSLOG_INFO("HDMIOutput EDID received, size: %zu bytes, profileType=%d (TV=%d, STB=%d)", 
-               edid.size(), profileType, TV, STB);
-
-    if (m_impl != nullptr && profileType == STB) {
-        // For STB profile, cache the EDID received through notification
-        std::lock_guard<std::mutex> edidLock(m_impl->m_edidMutex);
-        m_impl->m_cachedEdid = edid;
-        m_impl->m_edidReceived = true;
-        DSLOG_INFO("STB profile: EDID cached, %zu bytes available for GetEDID()", edid.size());
-    } else if (profileType != STB) {
-        DSLOG_WARN("TV or unknown profile: EDID notification ignored, use getEDID() method");
+    const android::sp<android::IServiceManager> serviceManager = android::defaultServiceManager();
+    if (serviceManager == nullptr) {
+        DSLOG_ERR("Failed to get service manager");
+        return false;
     }
 
-    return android::binder::Status::ok();
-}
-
-void dHostAIDLImpl::AidlServiceDeathRecipient::binderDied(const android::wp<android::IBinder>&)
-{
-    if (m_impl != nullptr) {
-        m_impl->onAidlServiceDied();
+    const android::sp<IHDMIInputManager> inputManager = android::interface_cast<IHDMIInputManager>(
+        serviceManager->checkService(android::String16(IHDMIInputManager::serviceName().c_str())));
+    if (inputManager == nullptr) {
+        DSLOG_ERR("AIDL HDMIInput service not available");
+        return false;
     }
-}
 
+    std::vector<IHDMIInput::Id> inputIds;
+    if (!inputManager->getHDMIInputIds(&inputIds).isOk() || inputIds.empty()) {
+        DSLOG_ERR("No HDMI input is available for the TV profile");
+        return false;
+    }
+    if (!inputManager->getHDMIInput(inputIds.front(), &m_aidlHdmiInput).isOk()
+        || m_aidlHdmiInput == nullptr) {
+        DSLOG_ERR("Failed to get HDMI input id=%d", inputIds.front().value);
+        return false;
+    }
+
+    m_aidlInitialized = true;
+    DSLOG_INFO("Acquired HDMI input id=%d", inputIds.front().value);
+    return true;
+}

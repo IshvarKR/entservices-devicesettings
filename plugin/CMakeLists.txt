@@ -157,7 +157,7 @@ if(HDMIOUTPUT_AIDL_INCLUDE_DIR
         AND ANDROID_BINDER_LIBRARY
         AND ANDROID_UTILS_LIBRARY)
     message(STATUS "Enabling HDMI Output AIDL HAL support")
-    target_sources(${PLUGIN_IMPLEMENTATION} PRIVATE hal/dHostAIDLImpl.cpp)
+    target_sources(${PLUGIN_IMPLEMENTATION} PRIVATE hal/hdmioutput_helper.cpp)
     target_compile_definitions(${PLUGIN_IMPLEMENTATION} PRIVATE ENABLE_HDMIOUTPUT_AIDL)
     target_include_directories(${PLUGIN_IMPLEMENTATION} PRIVATE
         ${HDMIOUTPUT_AIDL_INCLUDE_DIR}
@@ -169,8 +169,9 @@ if(HDMIOUTPUT_AIDL_INCLUDE_DIR
         ${ANDROID_BINDER_LIBRARY}
         ${ANDROID_UTILS_LIBRARY})
     set_target_properties(${PLUGIN_IMPLEMENTATION} PROPERTIES CXX_STANDARD 17)
+    set(HDMIOUTPUT_AIDL_ENABLED ON)
 else()
-    message(STATUS "HDMI Output AIDL HAL artifacts not found; VideoPort/VideoDevice will use DS HAL only")
+    message(STATUS "HDMI Output AIDL HAL artifacts not found; Host/Display will use DS HAL only")
 endif()
 
 # HDMI Input AIDL is optional for Host HAL. Runtime selection falls back to DS HAL
@@ -195,7 +196,6 @@ if(HDMIINPUT_AIDL_INCLUDE_DIR
         AND ANDROID_BINDER_LIBRARY
         AND ANDROID_UTILS_LIBRARY)
     message(STATUS "Enabling HDMI Input AIDL HAL support")
-    target_sources(${PLUGIN_IMPLEMENTATION} PRIVATE hal/dHostAIDLImpl.cpp)
     target_compile_definitions(${PLUGIN_IMPLEMENTATION} PRIVATE ENABLE_HDMIINPUT_AIDL)
     target_include_directories(${PLUGIN_IMPLEMENTATION} PRIVATE
         ${HDMIINPUT_AIDL_INCLUDE_DIR}
@@ -207,8 +207,15 @@ if(HDMIINPUT_AIDL_INCLUDE_DIR
         ${ANDROID_BINDER_LIBRARY}
         ${ANDROID_UTILS_LIBRARY})
     set_target_properties(${PLUGIN_IMPLEMENTATION} PROPERTIES CXX_STANDARD 17)
+    set(HDMIINPUT_AIDL_ENABLED ON)
 else()
     message(STATUS "HDMI Input AIDL HAL artifacts not found; Host will use DS HAL only")
+endif()
+
+if(HDMIOUTPUT_AIDL_ENABLED AND HDMIINPUT_AIDL_ENABLED)
+    message(STATUS "Enabling Host AIDL HAL support")
+    target_sources(${PLUGIN_IMPLEMENTATION} PRIVATE hal/dHostAIDLImpl.cpp)
+    target_compile_definitions(${PLUGIN_IMPLEMENTATION} PRIVATE ENABLE_HOST_AIDL)
 endif()
 
 # Display AIDL (dDisplayAIDLImpl) is built on the HDMI Output HAL plus the Panel HAL
@@ -235,12 +242,11 @@ find_library(VIDEODECODER_AIDL_LIBRARY
     PATHS ${CMAKE_SYSROOT}/usr/lib
     PATH_SUFFIXES mw/rdk-halif-aidl vendor/rdk-halif-aidl)
 
-if(HDMIOUTPUT_AIDL_INCLUDE_DIR
+if(HDMIOUTPUT_AIDL_ENABLED
         AND PANEL_AIDL_INCLUDE_DIR
         AND VIDEODECODER_AIDL_INCLUDE_DIR
         AND COMMON_AIDL_INCLUDE_DIR
         AND ANDROID_BINDER_INCLUDE_DIR
-        AND HDMIOUTPUT_AIDL_LIBRARY
         AND PANEL_AIDL_LIBRARY
         AND VIDEODECODER_AIDL_LIBRARY
         AND COMMON_AIDL_LIBRARY

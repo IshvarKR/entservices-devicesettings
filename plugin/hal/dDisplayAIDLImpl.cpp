@@ -299,75 +299,9 @@ IDSVideoPortResolutionIterator* BuildResolutionIterator(const std::vector<Displa
 }
 } // namespace
 
-class dDisplayAIDLImpl::ControllerListener : public HdmiOutput::BnHDMIOutputControllerListener {
-public:
-    ControllerListener(dDisplayAIDLImpl& parent, const int32_t handle)
-        : _parent(&parent)
-        , _handle(handle)
-    {
-    }
-
-    // Called before the owner goes away so late Binder callbacks are dropped.
-    void Detach() { _parent.store(nullptr); }
-
-    android::binder::Status onHotPlugDetectStateChanged(bool state) override
-    {
-        if (dDisplayAIDLImpl* parent = _parent.load()) {
-            parent->OnHotPlugDetectStateChanged(_handle, state);
-        }
-        return android::binder::Status::ok();
-    }
-
-    android::binder::Status onFrameRateChanged() override { return android::binder::Status::ok(); }
-
-    android::binder::Status onHDCPStatusChanged(HdmiOutput::HDCPStatus hdcpStatus, HdmiOutput::HDCPProtocolVersion hdcpProtocolVersion) override
-    {
-        if (dDisplayAIDLImpl* parent = _parent.load()) {
-            parent->OnHDCPStatusChanged(_handle, hdcpStatus, hdcpProtocolVersion);
-        }
-        return android::binder::Status::ok();
-    }
-
-    android::binder::Status onEDID(const std::vector<uint8_t>& edid) override
-    {
-        if (dDisplayAIDLImpl* parent = _parent.load()) {
-            parent->OnEDID(_handle, edid);
-        }
-        return android::binder::Status::ok();
-    }
-
-private:
-    std::atomic<dDisplayAIDLImpl*> _parent;
-    const int32_t _handle;
-};
-
-class dDisplayAIDLImpl::EventListener : public HdmiOutput::BnHDMIOutputEventListener {
-public:
-    EventListener(dDisplayAIDLImpl& parent, const int32_t handle)
-        : _parent(&parent)
-        , _handle(handle)
-    {
-    }
-
-    void Detach() { _parent.store(nullptr); }
-
-    android::binder::Status onStateChanged(HdmiOutput::State oldState, HdmiOutput::State newState) override
-    {
-        if (dDisplayAIDLImpl* parent = _parent.load()) {
-            parent->OnStateChanged(_handle, oldState, newState);
-        }
-        return android::binder::Status::ok();
-    }
-
-private:
-    std::atomic<dDisplayAIDLImpl*> _parent;
-    const int32_t _handle;
-};
-
 dDisplayAIDLImpl::dDisplayAIDLImpl()
     : _opened(false)
 {
-    InitialiseHAL();
 }
 
 dDisplayAIDLImpl::~dDisplayAIDLImpl()
@@ -375,90 +309,36 @@ dDisplayAIDLImpl::~dDisplayAIDLImpl()
     DeInitialiseHAL();
 }
 
-android::sp<dDisplayAIDLImpl::Manager> dDisplayAIDLImpl::GetManager()
+bool dDisplayAIDLImpl::AcquireDevice(const Output::Id& id, Device& device)
 {
-    return GetService<Manager>();
-}
+    HdmiOutputHelper::Callbacks callbacks;
+    callbacks.onHotPlug = [this](const int32_t handle, const bool connected) {
+        OnHotPlugDetectStateChanged(handle, connected);
+    };
+    callbacks.onHdcpStatus = [this](const int32_t handle, const HdmiOutput::HDCPStatus status,
+                                 const HdmiOutput::HDCPProtocolVersion version) {
+        OnHDCPStatusChanged(handle, status, version);
+    };
+    callbacks.onStateChanged = [this](const int32_t handle, const HdmiOutput::State oldState,
+                                  const HdmiOutput::State newState) {
+        OnStateChanged(handle, oldState, newState);
+    };
 
-bool dDisplayAIDLImpl::OpenDevice(const Output::Id& id, Device& device)
-{
     device.id = id;
-    if (!_manager->getHDMIOutput(id, &device.output).isOk() || device.output == nullptr) {
-        DSLOG_ERR("getHDMIOutput failed for id=%d", id.value);
+    device.lease = HdmiOutputHelper::Instance().Acquire(id.value, std::move(callbacks));
+    if (!device.lease.HasController()) {
+        DSLOG_ERR("HDMI output id=%d is not available to Display", id.value);
+        device.lease.Reset();
         return false;
     }
-
-    device.controllerListener = new ControllerListener(*this, id.value);
-    device.eventListener = new EventListener(*this, id.value);
-
-    // Registered before start() so the STARTED transition is observed.
-    bool registered = false;
-    if (!device.output->registerEventListener(device.eventListener, &registered).isOk() || !registered) {
-        DSLOG_ERR("registerEventListener failed on HDMI output id=%d", id.value);
-    }
-
-    if (!device.output->open(device.controllerListener, &device.controller).isOk() || device.controller == nullptr) {
-        DSLOG_ERR("open() failed on HDMI output id=%d", id.value);
-        CloseDevice(device);
-        return false;
-    }
-
-    HdmiOutput::State state = HdmiOutput::State::UNKNOWN;
-    if (!device.output->getState(&state).isOk()) {
-        DSLOG_ERR("getState failed on HDMI output id=%d", id.value);
-        CloseDevice(device);
-        return false;
-    }
-    // start() is only valid from READY; another client may already have started the output.
-    if (state == HdmiOutput::State::READY) {
-        if (!device.controller->start().isOk()) {
-            DSLOG_ERR("HDMIOutputController::start() failed for id=%d", id.value);
-            CloseDevice(device);
-            return false;
-        }
-        device.startedByUs = true;
-    }
+    device.output = device.lease.GetOutput();
+    device.controller = device.lease.GetController();
+    DSLOG_INFO("Acquired shared HDMI output id=%d (status=%d)",
+        id.value, static_cast<int>(device.lease.GetStatus()));
     return true;
 }
 
-void dDisplayAIDLImpl::CloseDevice(Device& device)
-{
-    if (device.controllerListener != nullptr) {
-        device.controllerListener->Detach();
-    }
-    if (device.eventListener != nullptr) {
-        device.eventListener->Detach();
-    }
-
-    if (device.output != nullptr) {
-        // stop() needs STARTED and close() needs READY; other states raise EX_ILLEGAL_STATE.
-        HdmiOutput::State state = HdmiOutput::State::UNKNOWN;
-        if (!device.output->getState(&state).isOk()) {
-            state = HdmiOutput::State::UNKNOWN;
-        }
-        if (device.controller != nullptr) {
-            if (state == HdmiOutput::State::STARTED && device.startedByUs) {
-                device.controller->stop();
-                state = HdmiOutput::State::READY;
-            }
-            if (state == HdmiOutput::State::READY) {
-                bool closed = false;
-                device.output->close(device.controller, &closed);
-            }
-        }
-        if (device.eventListener != nullptr) {
-            bool unregistered = false;
-            device.output->unregisterEventListener(device.eventListener, &unregistered);
-        }
-    }
-    device.controller.clear();
-    device.controllerListener.clear();
-    device.eventListener.clear();
-    device.output.clear();
-    device.startedByUs = false;
-}
-
-bool dDisplayAIDLImpl::FindDevice(const int32_t handle, Device& device) const
+bool dDisplayAIDLImpl::FindDevice(const int32_t handle, DeviceAccess& device) const
 {
     if (!_opened) {
         return false;
@@ -466,7 +346,9 @@ bool dDisplayAIDLImpl::FindDevice(const int32_t handle, Device& device) const
     std::lock_guard<std::mutex> lock(_adminLock);
     for (const auto& candidate : _devices) {
         if (candidate.id.value == handle) {
-            device = candidate;
+            device.id = candidate.id;
+            device.output = candidate.output;
+            device.controller = candidate.controller;
             return true;
         }
     }
@@ -480,13 +362,6 @@ void dDisplayAIDLImpl::InitialiseHAL()
         return;
     }
 
-    _manager = GetManager();
-    if (_manager == nullptr) {
-        DSLOG_ERR("HDMI Output AIDL service is not available");
-        return;
-    }
-    android::ProcessState::self()->startThreadPool();
-
     // Mapping: dsDisplayInit -> IPanelOutput.getFactoryInterface(). The panel is not needed for the HDMI paths below.
     _panel = GetService<PanelOutput>();
     if (_panel == nullptr) {
@@ -496,19 +371,20 @@ void dDisplayAIDLImpl::InitialiseHAL()
         _factoryPanel.clear();
     }
 
-    std::vector<Output::Id> ids;
-    if (!_manager->getHDMIOutputIds(&ids).isOk() || ids.empty()) {
+    std::vector<int32_t> ids;
+    if (!HdmiOutputHelper::Instance().GetOutputIds(ids) || ids.empty()) {
         DSLOG_ERR("getHDMIOutputIds failed or returned no HDMI outputs");
         _factoryPanel.clear();
         _panel.clear();
-        _manager.clear();
         return;
     }
 
     _devices.reserve(ids.size());
-    for (const auto& id : ids) {
-        Device device;
-        if (OpenDevice(id, device)) {
+    for (const int32_t value : ids) {
+        Output::Id id;
+        id.value = value;
+        DeviceAccess device;
+        if (AcquireDevice(id, device)) {
             _devices.push_back(std::move(device));
             DSLOG_INFO("HDMI Output AIDL HAL initialized for Display (outputId=%d)", id.value);
         }
@@ -518,7 +394,6 @@ void dDisplayAIDLImpl::InitialiseHAL()
     if (_devices.empty()) {
         _factoryPanel.clear();
         _panel.clear();
-        _manager.clear();
         return;
     }
 
@@ -528,19 +403,15 @@ void dDisplayAIDLImpl::InitialiseHAL()
 
 void dDisplayAIDLImpl::DeInitialiseHAL()
 {
+    std::vector<Device> devices;
     {
         std::lock_guard<std::mutex> lock(_adminLock);
         _opened = false;
-        for (auto& device : _devices) {
-            CloseDevice(device);
-        }
-        _devices.clear();
+        devices = std::move(_devices);
         _factoryPanel.clear();
         _panel.clear();
-        _manager.clear();
     }
-    std::lock_guard<std::mutex> lock(_edidLock);
-    _edidCache.clear();
+    devices.clear();
 }
 
 void dDisplayAIDLImpl::setAllCallbacks(const CallbackBundle& bundle)
@@ -556,7 +427,7 @@ void dDisplayAIDLImpl::getPersistenceValue()
 
 uint32_t dDisplayAIDLImpl::GetConnectedVideoDisplay(const int32_t videoPortHandle, bool& isConnected)
 {
-    Device device;
+    DeviceAccess device;
     if (!FindDevice(videoPortHandle, device)) {
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
@@ -590,12 +461,12 @@ uint32_t dDisplayAIDLImpl::CopyEdidBytes(const int32_t handle, uint8_t* edidByte
         DSLOG_ERR(" FAILED - Invalid parameters");
         return WPEFramework::Core::ERROR_GENERAL;
     }
-    Device device;
+    DeviceAccess device;
     if (!FindDevice(handle, device)) {
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
     std::vector<uint8_t> edid;
-    if (!GetEdid(device, edid)) {
+    if (!GetEdid(handle, edid)) {
         DSLOG_ERR(" No EDID available for handle=%d", handle);
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
@@ -634,7 +505,7 @@ uint32_t dDisplayAIDLImpl::GetDisplay(const int32_t type, const int32_t index, i
 
 uint32_t dDisplayAIDLImpl::GetDisplayAspectRatio(const int32_t handle, DisplayVideoAspectRatio& aspectRatio)
 {
-    Device device;
+    DeviceAccess device;
     if (!FindDevice(handle, device)) {
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
@@ -656,12 +527,12 @@ uint32_t dDisplayAIDLImpl::GetDisplayAspectRatio(const int32_t handle, DisplayVi
 uint32_t dDisplayAIDLImpl::GetDisplayEdid(const int32_t handle, DisplayEDID& edId, IDSVideoPortResolutionIterator*& supportedResolutionList)
 {
     supportedResolutionList = nullptr;
-    Device device;
+    DeviceAccess device;
     if (!FindDevice(handle, device)) {
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
     std::vector<uint8_t> raw;
-    if (!GetEdid(device, raw)) {
+    if (!GetEdid(handle, raw)) {
         DSLOG_ERR(" No EDID available for handle=%d", handle);
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
@@ -692,7 +563,7 @@ uint32_t dDisplayAIDLImpl::SetAVIContentType(const int32_t handle, const int32_t
         DSLOG_ERR(" invalid content type %d", contentType);
         return WPEFramework::Core::ERROR_BAD_REQUEST;
     }
-    Device device;
+    DeviceAccess device;
     if (!FindDevice(handle, device)) {
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
@@ -717,7 +588,7 @@ uint32_t dDisplayAIDLImpl::SetAVIScanInformation(const int32_t handle, const int
         DSLOG_ERR(" invalid scan information %d", scanInfo);
         return WPEFramework::Core::ERROR_BAD_REQUEST;
     }
-    Device device;
+    DeviceAccess device;
     if (!FindDevice(handle, device)) {
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
@@ -734,31 +605,10 @@ uint32_t dDisplayAIDLImpl::SetAVIScanInformation(const int32_t handle, const int
     return WPEFramework::Core::ERROR_NONE;
 }
 
-bool dDisplayAIDLImpl::GetEdid(const Device& device, std::vector<uint8_t>& edid)
+bool dDisplayAIDLImpl::GetEdid(const int32_t handle, std::vector<uint8_t>& edid)
 {
-    const int32_t handle = device.id.value;
-    std::unique_lock<std::mutex> lock(_edidLock);
-    const auto cached = [this, handle]() {
-        const auto it = _edidCache.find(handle);
-        return it != _edidCache.end() && !it->second.empty();
-    };
-
-    if (!cached()) {
-        // onEDID() follows the sink connection, so only wait if a sink is present.
-        lock.unlock();
-        bool connected = false;
-        if (!device.controller->getHotPlugDetectState(&connected).isOk() || !connected) {
-            return false;
-        }
-        lock.lock();
-        _edidCv.wait_for(lock, kEdidWait, cached);
-    }
-    const auto it = _edidCache.find(handle);
-    if (it == _edidCache.end() || it->second.empty()) {
-        return false;
-    }
-    edid = it->second;
-    return true;
+    return HdmiOutputHelper::Instance().GetEdid(handle, edid, kEdidWait)
+        == HdmiOutputHelper::EdidStatus::AVAILABLE;
 }
 
 void dDisplayAIDLImpl::NotifyHotPlug(const int32_t handle, bool connected)
@@ -776,20 +626,6 @@ void dDisplayAIDLImpl::NotifyHotPlug(const int32_t handle, bool connected)
 void dDisplayAIDLImpl::OnHotPlugDetectStateChanged(const int32_t handle, bool connected)
 {
     DSLOG_INFO("outputId=%d, connected=%s", handle, connected ? "true" : "false");
-    if (!connected) {
-        std::lock_guard<std::mutex> lock(_edidLock);
-        _edidCache.erase(handle);
-    }
-}
-
-void dDisplayAIDLImpl::OnEDID(const int32_t handle, const std::vector<uint8_t>& edid)
-{
-    DSLOG_INFO("outputId=%d, edid length=%zu", handle, edid.size());
-    {
-        std::lock_guard<std::mutex> lock(_edidLock);
-        _edidCache[handle] = edid;
-    }
-    _edidCv.notify_all();
 }
 
 void dDisplayAIDLImpl::OnHDCPStatusChanged(const int32_t handle, HdmiOutput::HDCPStatus status, HdmiOutput::HDCPProtocolVersion version)

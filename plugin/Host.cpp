@@ -28,8 +28,10 @@
 #include "secure_wrapper.h"
 #include "Host.h"
 #include "hal/dHostImpl.h"
+#ifdef ENABLE_HOST_AIDL
 #include "hal/dHostAIDLImpl.h"
 #include "HalFactoryUtility.h"
+#endif
 
 Host::Host(std::shared_ptr<IPlatform> platform)
     : _platform(std::move(platform))
@@ -39,11 +41,13 @@ Host::Host(std::shared_ptr<IPlatform> platform)
 
 Host Host::Create() {
     ENTRY_LOG;
+#ifdef ENABLE_HOST_AIDL
     if (((profileType == TV) && HalFactoryUtility::isAidlServiceAvailable(android::String16(IHDMIInputManager::serviceName().c_str()))) || 
         ((profileType == STB) && HalFactoryUtility::isAidlServiceAvailable(android::String16(IHDMIOutputManager::serviceName().c_str())))) {
         DSLOG_INFO("Using AIDL HAL for Host");
         return Host(std::make_shared<dHostAIDLImpl>());
     }
+#endif
     DSLOG_INFO("Using RDKV HAL for Host");
     return Host(std::make_shared<dHostImpl>());
 }
@@ -56,6 +60,7 @@ void Host::Platform_init()
     if (_platform) {
         this->platform().setAllCallbacks(bundle);
         this->platform().getPersistenceValue();
+        this->platform().InitialiseHAL();
     }
 }
 
