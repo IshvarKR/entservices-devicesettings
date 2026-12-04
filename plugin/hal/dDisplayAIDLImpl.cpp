@@ -383,7 +383,7 @@ void dDisplayAIDLImpl::InitialiseHAL()
     for (const int32_t value : ids) {
         Output::Id id;
         id.value = value;
-        DeviceAccess device;
+        Device device;
         if (AcquireDevice(id, device)) {
             _devices.push_back(std::move(device));
             DSLOG_INFO("HDMI Output AIDL HAL initialized for Display (outputId=%d)", id.value);
