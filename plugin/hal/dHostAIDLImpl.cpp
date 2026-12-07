@@ -214,6 +214,7 @@ bool dHostAIDLImpl::initializeAidlService()
                     // Create the listener for EDID notifications
                     m_outputControllerListener = new AidlOutputControllerListener(this);
 
+                    m_outputControllerListener->setHDMIOutput(m_aidlHdmiOutput);
                     // Register the listener with IHDMIOutput::open()
                     // This call returns an IHDMIOutputController handle that we store
                     status = m_aidlHdmiOutput->open(m_outputControllerListener, &m_aidlOutputController);
