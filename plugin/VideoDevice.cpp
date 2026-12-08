@@ -27,7 +27,25 @@
 
 #include "secure_wrapper.h"
 #include "VideoDevice.h"
-#include "hal/dVideoDeviceImpl.h"
+#include "HalFactoryUtility.h"
+#include "hal/dVideoDeviceAIDLImpl.h"
+#include <com/rdk/hal/hdmioutput/IHDMIOutputManager.h>
+
+VideoDevice VideoDevice::Create(INotification& parent)
+{
+    ENTRY_LOG;
+    if (HalFactoryUtility::isAidlServiceAvailable(android::String16(
+            com::rdk::hal::hdmioutput::IHDMIOutputManager::serviceName().c_str()))) {
+        DSLOG_INFO("Using HDMI Output AIDL HAL for VideoDevice");
+        auto platform = std::make_shared<dVideoDeviceAIDLImpl>();
+        EXIT_LOG;
+        return VideoDevice(parent, std::move(platform));
+    }
+    DSLOG_INFO("Using legacy VideoDevice DS HAL");
+    auto platform = std::make_shared<DefaultImpl>();
+    EXIT_LOG;
+    return VideoDevice(parent, std::move(platform));
+}
 
 VideoDevice::VideoDevice(INotification& parent, std::shared_ptr<IPlatform> platform)
     : _platform(std::move(platform))

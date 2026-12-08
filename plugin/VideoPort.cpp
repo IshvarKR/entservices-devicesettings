@@ -27,7 +27,25 @@
 
 #include "secure_wrapper.h"
 #include "VideoPort.h"
-#include "hal/dVideoPortImpl.h"
+#include "HalFactoryUtility.h"
+#include "hal/dVideoPortAIDLImpl.h"
+#include <com/rdk/hal/hdmioutput/IHDMIOutputManager.h>
+
+VideoPort VideoPort::Create(INotification& parent)
+{
+    ENTRY_LOG;
+    if (HalFactoryUtility::isAidlServiceAvailable(android::String16(
+            com::rdk::hal::hdmioutput::IHDMIOutputManager::serviceName().c_str()))) {
+        DSLOG_INFO("Using HDMI Output AIDL HAL for VideoPort");
+        auto platform = std::make_shared<dVideoPortAIDLImpl>();
+        EXIT_LOG;
+        return VideoPort(parent, std::move(platform));
+    }
+    DSLOG_INFO("Using legacy VideoPort DS HAL");
+    auto platform = std::make_shared<DefaultImpl>();
+    EXIT_LOG;
+    return VideoPort(parent, std::move(platform));
+}
 
 VideoPort::VideoPort(INotification& parent, std::shared_ptr<IPlatform> platform)
     : _platform(std::move(platform))

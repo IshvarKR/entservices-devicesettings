@@ -158,6 +158,9 @@ if(HDMIOUTPUT_AIDL_INCLUDE_DIR
         AND ANDROID_UTILS_LIBRARY)
     message(STATUS "Enabling HDMI Output AIDL HAL support")
     target_sources(${PLUGIN_IMPLEMENTATION} PRIVATE hal/hdmioutput_helper.cpp)
+    target_sources(${PLUGIN_IMPLEMENTATION} PRIVATE
+        hal/dVideoPortAIDLImpl.cpp
+        hal/dVideoDeviceAIDLImpl.cpp)
     target_compile_definitions(${PLUGIN_IMPLEMENTATION} PRIVATE ENABLE_HDMIOUTPUT_AIDL)
     target_include_directories(${PLUGIN_IMPLEMENTATION} PRIVATE
         ${HDMIOUTPUT_AIDL_INCLUDE_DIR}
@@ -171,7 +174,7 @@ if(HDMIOUTPUT_AIDL_INCLUDE_DIR
     set_target_properties(${PLUGIN_IMPLEMENTATION} PROPERTIES CXX_STANDARD 17)
     set(HDMIOUTPUT_AIDL_ENABLED ON)
 else()
-    message(STATUS "HDMI Output AIDL HAL artifacts not found; Host/Display will use DS HAL only")
+    message(STATUS "HDMI Output AIDL HAL artifacts not found; VideoPort/VideoDevice will use DS HAL only")
 endif()
 
 # HDMI Input AIDL is optional for Host HAL. Runtime selection falls back to DS HAL
