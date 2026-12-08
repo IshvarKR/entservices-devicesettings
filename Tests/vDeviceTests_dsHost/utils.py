@@ -24,7 +24,7 @@ if EVENT_TIMEOUT <= 0:
     raise ValueError("DSHost event timeout must be positive")
 
 BASE_DIR = Path(__file__).resolve().parent
-
+PORT0_HOTPLUG_YAML = Path("vcomponent_configurations/commands/hdmioutput_hotplug_state.yaml")
 
 def _default_edid_config():
     candidates = [

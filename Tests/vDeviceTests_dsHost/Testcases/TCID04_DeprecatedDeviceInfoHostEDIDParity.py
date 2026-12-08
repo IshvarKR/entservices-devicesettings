@@ -8,7 +8,7 @@ from DSHost_Helpers import (
     read_device_info_host_edid,
     read_host_edid,
 )
-from utils import log_error, log_info, log_success, log_with_timing
+from utils import PORT0_HOTPLUG_YAML, send_vcomponent_command, log_error, log_info, log_success, log_with_timing
 
 
 ADDITIONAL_CALLSIGNS = ["DeviceInfo"]
@@ -18,6 +18,7 @@ def run_test():
     start_time = time.perf_counter()
     log_info("Running TCID04_DeprecatedDeviceInfoHostEDIDParity")
     try:
+        send_vcomponent_command(PORT0_HOTPLUG_YAML)
         expected = establish_approved_edid()
         display_edid = read_host_edid(expected_id=42)
         device_info_edid = read_device_info_host_edid(expected_id=43)

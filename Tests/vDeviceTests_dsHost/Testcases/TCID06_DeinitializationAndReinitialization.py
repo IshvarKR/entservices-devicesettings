@@ -9,6 +9,8 @@ from DSHost_Helpers import (
     read_ms12_config,
 )
 from utils import (
+    PORT0_HOTPLUG_YAML,
+    send_vcomponent_command,
     PLUGIN_INIT_WAIT,
     activate_plugin,
     deactivate_plugin,
@@ -28,6 +30,7 @@ def run_test():
     start_time = time.perf_counter()
     log_info("Running TCID06_DeinitializationAndReinitialization")
     try:
+        send_vcomponent_command(PORT0_HOTPLUG_YAML)
         expected = establish_approved_edid()
         read_ms12_config()
 
@@ -54,6 +57,7 @@ def run_test():
         )
         time.sleep(PLUGIN_INIT_WAIT)
 
+        send_vcomponent_command(PORT0_HOTPLUG_YAML)
         recovered = establish_approved_edid()
         if recovered != expected or read_host_edid() != expected:
             raise CaseFailure("EDID did not recover after lifecycle restart")
