@@ -43,7 +43,7 @@
 //   dsGetDisplayAspectRatio        -> IHDMIOutput.getProperty(VIC)
 //   dsSet/GetAVIContentType        -> IHDMIOutput(.Controller).get/setProperty(CONTENT_TYPE)
 //   dsSet/GetAVIScanInformation    -> IHDMIOutput(.Controller).get/setProperty(SCAN_INFORMATION)
-//   dsRegisterDisplayEventCallback -> shared state and HDCP callback fan-out
+//   dsRegisterDisplayEventCallback -> current hot-plug state and hot-plug/HDCP callback fan-out
 //   dsSetAllmEnabled               -> not defined in the AIDL HAL (rdk-halif-aidl issue #625)
 class dDisplayAIDLImpl : public hal::dDisplay::IPlatform {
 public:
